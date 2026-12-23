@@ -6,6 +6,7 @@ The goal is to build a clear, practical understanding of how language models wor
 
 ## Chapters
 
+- [vLLM MLOps Study](./vllm/README.md)
 - [01 Bigram Language Model](./01_bigram/README.md)
 
 ## Purpose
