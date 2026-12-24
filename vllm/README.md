@@ -4,7 +4,7 @@ Notes for [the study plan](study-plan.md). One file per stage.
 
 | Stage | Notes | Status |
 | --- | --- | --- |
-| 1. Serving mental model | [01-serving-mental-model.md](01-serving-mental-model.md) | In progress |
+| 1. Serving mental model | [01-serving-mental-model.md](01-serving-mental-model.md) | Complete |
 
 ## Lab setup (CPU backend)
 
@@ -24,8 +24,31 @@ env VIRTUAL_ENV=$HOME/.venvs/vllm-study uv pip install --torch-backend cpu \
   "https://github.com/vllm-project/vllm/releases/download/v0.35.0/vllm-0.35.0%2Bcpu-cp38-abi3-manylinux_2_39_aarch64.whl"
 ```
 
-On x86 or a GPU machine, use a different wheel: see
-`docs/getting_started/installation/`.
+On an x86 NVIDIA GPU machine, use the standard release wheel in a separate
+environment:
+
+```bash
+uv venv --python 3.12 --managed-python ~/.venvs/vllm-study-gpu
+env VIRTUAL_ENV=$HOME/.venvs/vllm-study-gpu uv pip install \
+  "vllm==0.35.0" "openai>=3"
+```
+
+On an Ubuntu Optimus laptop configured for integrated graphics, select the
+`on-demand` PRIME profile and reboot if the NVIDIA driver is not loaded:
+
+```bash
+prime-select query
+sudo prime-select on-demand
+sudo reboot
+```
+
+Afterward, verify the runtime before starting a lab:
+
+```bash
+nvidia-smi
+~/.venvs/vllm-study-gpu/bin/python -c \
+  'import torch; print(torch.cuda.is_available(), torch.cuda.get_device_name())'
+```
 
 Two problems hit on this machine:
 

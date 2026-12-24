@@ -33,55 +33,84 @@ token budget (`max_num_batched_tokens`) on whatever each request still needs.
 
 ## Lab
 
-Run from `02_vllm_mlops/stage-01-lab/`.
+Run from `stage-01-lab/` with the GPU environment described in
+[`README.md`](README.md).
 
-**Offline:**
+**Offline chat:**
 
 ```bash
-env VLLM_CPU_KVCACHE_SPACE=1 LD_LIBRARY_PATH=$HOME/.venvs/vllm-study/syslib \
-  ~/.venvs/vllm-study/bin/python offline.py
+~/.venvs/vllm-study-gpu/bin/python offline.py
 ```
-
-`VLLM_CPU_KVCACHE_SPACE` is the KV cache size in GiB.
 
 **Server** (terminal 1):
 
 ```bash
-env VLLM_CPU_KVCACHE_SPACE=1 LD_LIBRARY_PATH=$HOME/.venvs/vllm-study/syslib \
-  ~/.venvs/vllm-study/bin/vllm serve facebook/opt-125m \
-  --max-model-len 1024 --host 127.0.0.1
+~/.venvs/vllm-study-gpu/bin/vllm serve Qwen/Qwen3.5-0.8B \
+  --language-model-only --dtype float16 --max-model-len 1024 \
+  --max-num-seqs 16 --gpu-memory-utilization 0.90 --host 127.0.0.1
 ```
 
-**Client** (terminal 2), run it twice. A `DeprecationWarning` from the OpenAI
-client is harmless.
+Qwen3.5 is a hybrid model, so its per-sequence Mamba state consumes cache
+memory. The sequence cap keeps the lab within the T500's 4 GB VRAM.
+
+**Client** (terminal 2), using the OpenAI Responses API:
 
 ```bash
-~/.venvs/vllm-study/bin/python stream.py
+~/.venvs/vllm-study-gpu/bin/python stream.py
 curl -s localhost:8000/metrics | grep -E '^vllm:(num_requests|kv_cache|prefix_cache|prompt_tokens_total|generation_tokens_total)'
 ps -eo pid,ppid,rss,cmd | grep -iE 'vllm' | grep -v grep
 ```
 
-### Reference results (WSL2, Arm64 CPU, 2026-12-23)
+### Reference results (Ubuntu, NVIDIA T500 4 GB, 2026-12-24)
 
-`opt-125m` is a base model, so expect repetitive text.
+The Qwen3.5 offline `LLM.chat()` lab and Responses API server both completed.
+Concurrent streaming produced:
 
-| Run | Prompt | TTFT | Mean ITL |
-| --- | --- | --- | --- |
-| 1st | short | 365 ms | 12.2 ms |
-| 1st | long | 289 ms | 12.3 ms |
-| 2nd | short | 71 ms | 11.6 ms |
-| 2nd | long | 98 ms | 11.1 ms |
+| Prompt | TTFT | Mean ITL |
+| --- | --- | --- |
+| short | 592 ms | 115.2 ms |
+| long | 1,262 ms | 285.3 ms |
 
-- Run 2 has much lower TTFT. Likely causes are first-request warmup and, for the
-  long prompt, prefix caching (on by default). This test cannot separate them.
-- `prefix_cache_hits_total` was 640 of 1456 queried tokens after two runs.
-- ITL barely depends on prompt length here. Both requests decode in one batch.
-- RSS: API server 0.9 GB, EngineCore 0.65 GB, worker 2.2 GB.
-- These are CPU numbers from a tiny sample. Don't use them for sizing.
+- Qwen3.5 uses its hybrid stack: 18 Gated DeltaNet layers and 6 Triton
+  attention layers. The T500's compute capability 7.5 does not support
+  FlashAttention 2.
+- The warning that FlashInfer kernels are disabled is harmless for this lab;
+  vLLM fell back to supported kernels.
+- The 4 GB T500 needs `--max-num-seqs 16`; the default 256 exceeds the
+  Mamba-state cache available to this hybrid model.
+- EngineCore used about 2,704 MiB of GPU memory.
+- These are one-pass numbers from a small sample; do not use them for sizing.
 
 ### My observations
 
-- 
+- vLLM's scheduler spends a token budget on active requests; it does not enforce
+  separate scheduler-wide prefill and decode phases.
+- `kv_cache_usage_perc` measures blocks currently owned by running requests.
+  When a request finishes, vLLM releases its block references and usage can
+  return to 0%, even though GPU memory remains allocated to the engine.
+- Prefix-cached blocks return to the free-block/LRU pool. They remain available
+  for reuse but are eviction candidates and do not count as actively used.
+- Prefix-cache hits require complete hashed blocks. Qwen3.5's aligned block
+  size is 576 tokens in this run, so a repeated 721-token prefix can reuse a
+  complete 576-token block while the remaining partial block is not reusable.
+- Physical GPU memory, logical KV occupancy, and prefix-cache hit rate are
+  different signals: preallocation changes slowly, active ownership reflects
+  running requests, and the hit rate reflects cumulative block reuse.
+- TP cooperates as one model instance: use it when the model does not fit on
+  one GPU or lower latency requires distributing one request's work. DP runs
+  independent replicas: prefer it for throughput when the model already fits
+  on one GPU. One request too large or slow suggests TP; many requests suggest
+  DP.
+- TP workers share scheduler state but shard weights and KV capacity. DP
+  engines have separate schedulers, full model copies, and KV caches; a
+  prefix cached on one DP engine is not a hit on another.
+
+## Stage 1 completion
+
+The environment, offline `LLM.chat()` path, Responses API server, concurrent
+streaming, metrics, TP/DP ownership, and prefix-cache behavior were verified on
+the NVIDIA T500. The stage is complete; Stage 2 will trace one request across
+the API server, input processor, EngineCore, scheduler, and output processor.
 
 ## Milestone: process diagrams
 
@@ -105,10 +134,6 @@ scheduler state, weights, and KV memory.
 ```text
 API server  --ZMQ-->  EngineCore [ scheduler | worker + GPU ]
 ```
-
-The CPU lab shows 3 processes (`vllm serve`, `VLLM::EngineCore`,
-`VLLM::Worker`) because the CPU platform forces the multiprocess executor
-(`vllm/platforms/cpu.py`). The default is set in `vllm/config/parallel.py`.
 
 **TP=2:** 4 processes.
 
