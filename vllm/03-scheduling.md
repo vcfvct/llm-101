@@ -228,14 +228,7 @@ produced 16 tokens per request; the 64-token run produced 13 for three
 requests and 16 for five. The 64-token run's 111 gaps are consistent with
 119 output tokens across eight requests.
 
-This illustrates a tradeoff: a smaller budget can give decode requests more
-frequent opportunities while long prefills spend longer in the queue and
-before first token. The 64-token run still had `--max-num-seqs 16`; a sampled
-peak of three running requests does not mean the configured sequence cap was
-three. Peaks are sampled separately and can miss short spikes. No preemptions
-were observed in either run; KV exhaustion is not needed to explain these
-latencies. The p95/p99 values from eight requests are not production tail
-estimates.
+**This illustrates a tradeoff: a smaller budget can give decode requests more frequent opportunities while long prefills spend longer in the queue and before first token. The 64-token run still had `--max-num-seqs 16`; a sampled peak of three running requests does not mean the configured sequence cap was three. Peaks are sampled separately and can miss short spikes. No preemptions were observed in either run; KV exhaustion is not needed to explain these latencies. The p95/p99 values from eight requests are not production tail estimates.**
 
 ## Check yourself
 
