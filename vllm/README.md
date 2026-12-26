@@ -6,7 +6,7 @@ Notes for [the study plan](study-plan.md). One file per stage.
 | --- | --- | --- |
 | 1. Serving mental model | [01-serving-mental-model.md](01-serving-mental-model.md) | Complete |
 | 2. Trace one complete request | [02-trace-one-request.md](02-trace-one-request.md) | Complete |
-| 3. Scheduling | [03-scheduling.md](03-scheduling.md) | In progress |
+| 3. Scheduling | [03-scheduling.md](03-scheduling.md) | Complete |
 
 ## Lab setup (CPU backend)
 

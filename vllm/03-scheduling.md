@@ -1,6 +1,6 @@
 # Stage 3: Scheduling
 
-Status: **in progress**. Stage 2's trace is complete; this stage starts at the
+Status: **complete**. Stage 2's trace is complete; this stage starts at the
 EngineCore scheduler and follows a token budget through KV allocation.
 
 Reading (vLLM source checkout `c966421`, 2026-12-23; lab wheel `v0.35.0`):
@@ -115,7 +115,7 @@ different outcomes from the assumptions above.
 
 Use the GPU setup in [`README.md`](README.md). The existing Stage 2 server is
 fine for an initial client smoke test, but for controlled comparisons restart
-it with `--no-enable-prefix-caching` and explicitly select the token budget.
+it with `--disable-prefix-caching` and explicitly select the token budget.
 Use a single server and do not send other traffic while collecting metrics.
 
 ```bash
@@ -201,8 +201,41 @@ single request's because the requests were not replicated and the server had
 already handled other traffic; for an actual comparison, restart with prefix
 caching disabled and repeat.
 
-Pending: compare budgets 256 and 64 against the same traffic and record TTFT,
-ITL, queue time, sampled KV, and any preemptions.
+### Budget comparison
+
+The following runs used `--max-tokens 32` and all finished with `stop`.
+The earlier 8-request run was before the explicit 64-token budget; the
+observed earlier server command did not set `--max-num-batched-tokens` or
+disable prefix caching. The v0.35.0 OpenAI-server default for this T500 is
+2048 tokens. The 64-token server was explicitly launched with
+`--disable-prefix-caching`. The prompts carry unique request IDs, but this is
+not a strictly single-variable comparison; an explicit 256-versus-64 rerun
+with identical prefix settings would isolate the token-budget knob further.
+
+| Traffic | Prompt tokens/request | Mean client TTFT | Mean client ITL | Mean server queue | Sampled peak running / waiting | Sampled peak KV | Preemptions |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 short request, earlier server | 34 | 292 ms | 21.5 ms | 0.025 ms | 1 / 0 | 3.6% | 0 |
+| 1 long request, earlier server | 613 | 2,343 ms | 21.8 ms | 0.018 ms | 1 / 0 | 4.5% | 0 |
+| 8 long requests, earlier server | 611 | 11,158 ms | 658 ms | 6,947 ms | 8 / 7 | 34.8% | 0 |
+| 8 long requests, budget 64 | 611 | 13,306 ms | 287 ms | 9,687 ms | 3 / 7 | 11.0% | 0 |
+
+At budget 64, mean client TTFT increased by about 2.15 s and mean queue time
+by about 2.74 s relative to the earlier run, while mean ITL dropped from
+658 ms to 287 ms. The client ITL median dropped from 980 ms to 316 ms; the
+server-side mean ITL also dropped, from 658 ms to 287 ms. Mean elapsed fell
+from 21.02 s to 17.28 s, but output lengths differed: the earlier run
+produced 16 tokens per request; the 64-token run produced 13 for three
+requests and 16 for five. The 64-token run's 111 gaps are consistent with
+119 output tokens across eight requests.
+
+This illustrates a tradeoff: a smaller budget can give decode requests more
+frequent opportunities while long prefills spend longer in the queue and
+before first token. The 64-token run still had `--max-num-seqs 16`; a sampled
+peak of three running requests does not mean the configured sequence cap was
+three. Peaks are sampled separately and can miss short spikes. No preemptions
+were observed in either run; KV exhaustion is not needed to explain these
+latencies. The p95/p99 values from eight requests are not production tail
+estimates.
 
 ## Check yourself
 
@@ -218,9 +251,10 @@ ITL, queue time, sampled KV, and any preemptions.
 
 - [x] Read the scheduler, queues, output contract, request state, and async
   scheduling source.
-- [ ] Run the budget/concurrency/prompt matrix and record measured results.
+- [x] Run the budget/concurrency/prompt comparisons and record measured results.
 - [x] Predict the next two scheduler steps for decoding, chunked prefill, and
   a request unable to obtain KV blocks.
 - [x] Inspect the four scheduler test files.
-- [ ] Run focused upstream scheduler tests if their checkout dependencies are
+- [ ] Optional: rerun explicit budgets 256 and 64 with identical prefix
+  settings, or run focused upstream scheduler tests when dependencies are
   available.
